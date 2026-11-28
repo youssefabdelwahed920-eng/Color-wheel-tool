@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>لعبة الألوان - نسخة Grid</title>
+  <style>
+    :root {
+      --bg-canvas: #eef2f6;
+      --surface: #ffffff;
+      --text-main: #1e293b;
+      --text-muted: #64748b;
+      --radius-card: 24px;
+      --radius-btn: 12px;
+      --shadow-soft: 0 16px 36px rgba(15, 23, 42, 0.09);
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      min-height: 100dvh;
+      display: grid;
+      place-items: center;
+      background-color: var(--bg-canvas);
+      font-family: system-ui, -apple-system, "Segoe UI", Tahoma, sans-serif;
+      color: var(--text-main);
+      padding: 1rem;
+    }
+
+    .board {
+      width: min(100%, 410px);
+      background: var(--surface);
+      border-radius: var(--radius-card);
+      box-shadow: var(--shadow-soft);
+      padding: 2.25rem 1.75rem;
+      display: grid;
+      gap: 1.5rem;
+      justify-items: center;
+      text-align: center;
+    }
+
+    .header {
+      display: grid;
+      gap: 0.35rem;
+    }
+
+    .title {
+      font-size: 1.75rem;
+      font-weight: 800;
+    }
+
+    .hint {
+      font-size: 0.92rem;
+      color: var(--text-muted);
+    }
+
+    .swatch {
+      width: 156px;
+      aspect-ratio: 1 / 1;
+      border-radius: 999px;
+      background-color: var(--active-color, #ef4444);
+      box-shadow: 0 10px 24px color-mix(in srgb, var(--active-color, #ef4444) 35%, transparent);
+      transition: background-color 0.25s ease, box-shadow 0.25s ease, transform 0.2s ease;
+    }
+
+    .swatch.pulse {
+      transform: scale(1.06);
+    }
+
+    .choices {
+      width: 100%;
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 0.6rem;
+    }
+
+    .choice-btn {
+      appearance: none;
+      border: 0;
+      border-radius: var(--radius-btn);
+      padding: 0.7rem 0.4rem;
+      font-size: 0.98rem;
+      font-weight: 700;
+      color: #ffffff;
+      background-color: var(--btn-color);
+      cursor: pointer;
+      transition: transform 0.12s ease, opacity 0.15s ease;
+    }
+
+    .choice-btn:hover {
+      opacity: 0.92;
+    }
+
+    .choice-btn:active {
+      transform: scale(0.94);
+    }
+
+    .choice-btn:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+
+    .status {
+      min-height: 1.75rem;
+      font-size: 1.15rem;
+      font-weight: 800;
+    }
+
+    .status[data-state="win"] {
+      color: #15803d;
+    }
+
+    .status[data-state="retry"] {
+      color: #b91c1c;
+      animation: shake 0.28s ease;
+    }
+
+    @keyframes shake {
+      0%, 100% { transform: translateX(0); }
+      25% { transform: translateX(6px); }
+      75% { transform: translateX(-6px); }
+    }
+  </style>
+</head>
+<body>
+  <section class="board" aria-label="لعبة الألوان">
+    <header class="header">
+      <h1 class="title">لعبة الألوان</h1>
+      <p class="hint">اختار اللون اللي بتشوفه</p>
+    </header>
+
+    <div id="swatch" class="swatch" role="img" aria-label="لون السؤال"></div>
+
+    <div id="choices" class="choices"></div>
+
+    <p id="status" class="status" data-state="idle" aria-live="polite"></p>
+  </section>
+
+  <script>
+    const PALETTE = [
+      { id: "green",  label: "أخضر",  hex: "#22c55e", freq: 587.33 },
+      { id: "yellow", label: "أصفر",  hex: "#eab308", freq: 523.25 },
+      { id: "blue",   label: "أزرق",  hex: "#3b82f6", freq: 440.00 },
+      { id: "red",    label: "أحمر",  hex: "#ef4444", freq: 392.00 }
+    ];
+
+    const swatchEl = document.getElementById("swatch");
+    const choicesEl = document.getElementById("choices");
+    const statusEl = document.getElementById("status");
+
+    let targetId = null;
+    let locked = false;
+    let audioCtx = null;
+
+    function playTone(freq, duration = 0.14) {
+      try {
+        audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = "sine";
+        osc.frequency.value = freq;
+        gain.gain.setValueAtTime(0.08, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start();
+        osc.stop(audioCtx.currentTime + duration);
+      } catch (_) {}
+    }
+
+    function setButtonsDisabled(state) {
+      choicesEl.querySelectorAll("button").forEach((b) => (b.disabled = state));
+    }
+
+    function nextRound() {
+      const pool = PALETTE.filter((item) => item.id !== targetId);
+      const picked = pool[Math.floor(Math.random() * pool.length)];
+      targetId = picked.id;
+
+      swatchEl.style.setProperty("--active-color", picked.hex);
+      swatchEl.classList.add("pulse");
+      setTimeout(() => swatchEl.classList.remove("pulse"), 200);
+
+      statusEl.textContent = "";
+      statusEl.dataset.state = "idle";
+      locked = false;
+      setButtonsDisabled(false);
+    }
+
+    function handleGuess(colorObj) {
+      if (locked) return;
+
+      if (colorObj.id === targetId) {
+        locked = true;
+        setButtonsDisabled(true);
+        statusEl.textContent = "برافو عليك";
+        statusEl.dataset.state = "win";
+        playTone(colorObj.freq, 0.18);
+        setTimeout(nextRound, 900);
+      } else {
+        statusEl.textContent = "حاول تاني";
+        statusEl.dataset.state = "retry";
+        playTone(190, 0.16);
+      }
+    }
+
+    function renderButtons() {
+      const fragment = document.createDocumentFragment();
+      for (const item of PALETTE) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "choice-btn";
+        btn.textContent = item.label;
+        btn.style.setProperty("--btn-color", item.hex);
+        btn.addEventListener("click", () => handleGuess(item));
+        fragment.appendChild(btn);
+      }
+      choicesEl.appendChild(fragment);
+    }
+
+    renderButtons();
+    nextRound();
+  </script>
+</body>
+</html>
